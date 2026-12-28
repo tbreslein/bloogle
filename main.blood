@@ -1,0 +1,137 @@
+/// `bloogle`: fuzzy lookup for Blood's standard library and packages.
+namespace bloogle
+
+pub const VERSION: str = "bloogle 0.1.0"
+const INDEX_REL: str = "data/index.tsv"
+
+/// Fuzzy search for Blood's standard library and packages.
+@derive(cli.Command)
+struct Cli {
+    @cli.Command(positional: true, value_name: "QUERY", help: "Fuzzy query terms; omit with --tui to open the picker")
+    query: Vec<str>,
+    @cli.Command(short: "i", value_name: "PATH", help: "Symbol index file (default: data/index.tsv, BLOOGLE_INDEX env var, then HOME/.cache/bloogle/index.tsv)")
+    index: Option<str>,
+    @cli.Command(short: "n", value_name: "N", default: "10", help: "Maximum results (0 for all)")
+    limit: u64,
+    @cli.Command(short: "k", value_name: "KIND", help: "Only show one kind: fn, struct, enum, trait, impl, const, service, layer, refined, bundle")
+    kind: Option<str>,
+    @cli.Command(help: "Print full documentation instead of the summary line")
+    docs: bool,
+    @cli.Command(help: "Open the interactive fuzzy picker")
+    tui: bool,
+}
+
+/// Concatenates positional query words with single spaces.
+pub fn query_text(words: Vec<str>) -> str {
+    let out = std.text.with_capacity(64)
+    for i in 0..words.len() {
+        if i > 0u64 {
+            out.push(" ")
+        }
+        out.push(words[i])
+    }
+    out
+}
+
+priv fn file_exists(path: str) -> bool needs { std.sys.Fs } {
+    try {
+        std.sys.Fs.exists(path)?
+    } catch {
+        std.sys.IoError { .. } => false,
+    }
+}
+
+/// Finds the index file from an explicit path, `$BLOOGLE_INDEX`, the repo data file, or the cache.
+pub fn resolve_index(explicit: str) -> Option<str> needs { std.sys.Env, std.sys.Fs } {
+    if explicit.len() > 0u64 {
+        return .Some(explicit.clone())
+    }
+    if std.sys.Env.var("BLOOGLE_INDEX") is .Some(p) {
+        if p.len() > 0u64 {
+            return .Some(p)
+        }
+    }
+    if file_exists(INDEX_REL) {
+        return .Some(INDEX_REL.clone())
+    }
+    if std.sys.Env.var("HOME") is .Some(home) {
+        let cached = std.path.join(home, ".cache/bloogle/index.tsv")
+        if file_exists(cached) {
+            return .Some(cached)
+        }
+    }
+    .None
+}
+
+priv fn write_stdout(s: str) -> u8 needs { std.sys.Stdio } {
+    try {
+        let _ = std.sys.Stdio.write_out(s)?
+        0
+    } catch {
+        std.sys.IoError { kind, .. } => {
+            std.sys.Stdio.eprintln("bloogle: <stdout>: $kind")
+            1
+        },
+    }
+}
+
+priv fn load_or_report(path: str) -> Index needs { std.sys.Fs, std.sys.Stdio } fails { Fault } {
+    try {
+        Index.load(path)?
+    } catch {
+        std.sys.IoError { kind, .. } => {
+            std.sys.Stdio.eprintln("bloogle: cannot read index '$path': $kind")
+            fail Fault.Index
+        },
+        std.Malformed { .. } => {
+            std.sys.Stdio.eprintln("bloogle: index '$path' is not valid UTF-8")
+            fail Fault.Index
+        },
+    }
+}
+
+@derive(Copy)
+priv enum Fault { Index }
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.os.Libc, std.os.ExitCleanup, terminal.HostSys, terminal.TermWakeCtlSys } {
+        let words = std.os.args()
+        let c: Cli = try { cli.parse_versioned<Cli>("bloogle", VERSION, words)? } catch {
+            u => return match u.kind {
+                .Version | .Help { .. } | .Completion { .. } => write_stdout(u.message),
+                .Error { .. } => {
+                    let code = u.code
+                    std.sys.Stdio.eprintln(cli.show(move u))
+                    code
+                },
+            },
+        }
+        let query = query_text(c.query)
+        let explicit_index: str = c.index ?? ""
+        let kind: str = c.kind ?? ""
+        let path: str = match resolve_index(explicit_index) {
+            .Some(p) => p,
+            .None => {
+                std.sys.Stdio.eprintln("bloogle: no index found; pass --index PATH, set BLOOGLE_INDEX, or generate data/index.tsv with scripts/gen_index.py")
+                return 2
+            },
+        }
+        let idx: Index = try { load_or_report(path)? } catch {
+            Fault.Index => return 2,
+        }
+        let interactive = c.tui || (query.len() == 0u64 && std.sys.Stdio.is_tty(1i32))
+        if interactive {
+            return run_tui(move idx, query, kind)
+        }
+        if query.len() == 0u64 {
+            std.sys.Stdio.eprintln("bloogle: give a query to search, or --tui for the picker")
+            return 2
+        }
+        let hits = search(idx, query, kind, c.limit)
+        if hits.len() == 0u64 {
+            std.sys.Stdio.eprintln("bloogle: no matches")
+            return 1
+        }
+        write_stdout(format_hits(idx, hits.view_of(), c.docs))
+    }
+}

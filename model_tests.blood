@@ -1,0 +1,72 @@
+/// Unit tests for the Bloogle index, fuzzy search and CLI formatting.
+namespace bloogle
+
+const SAMPLE: str = "# bloogle index v1\tkind\tname\tfile\tsig\tdoc\nfn\tsample.trim\tsample/text.blood\tpub fn sample.trim(s: str) -> str\t`s` without whitespace.\\nMore detail.\ntrait\tsample.Trait\tsample/trait.blood\tpub trait Trait\tA trait.\nfn\tsample.trim_end\tsample/text.blood\tpub fn sample.trim_end(s: str) -> str\tEnds.\nstruct\tsample.TrimConfig\tsample/cfg.blood\tpub struct TrimConfig\tConfig.\nfn\tsample.parse_u64\tsample/num.blood\tpub fn sample.parse_u64(s: str) -> u64\tParses a u64.\nbroken line\n"
+
+test "parse index skips comments, headers and malformed rows" {
+    let entries = parse_index(SAMPLE)
+    assert entries.len() == 5u64
+    assert entries[0u64].kind == "fn"
+    assert entries[0u64].name == "sample.trim"
+    assert entries[0u64].doc == "`s` without whitespace.\nMore detail."
+    assert entries[3u64].kind == "struct"
+}
+
+test "exact short name outranks other names containing the query" {
+    let idx = Index.parse(SAMPLE)
+    let hits = search(idx, "trim", "", 10u64)
+    assert hits.len() >= 3u64
+    assert idx.entries[hits[0u64]].name == "sample.trim"
+}
+
+test "fuzzy qualified name finds a namespace segment" {
+    let idx = Index.parse(SAMPLE)
+    let hits = search(idx, "cfg Trim", "", 5u64)
+    assert hits.len() >= 1u64
+    assert idx.entries[hits[0u64]].name == "sample.TrimConfig"
+}
+
+test "kind filter restricts both queries and listings" {
+    let idx = Index.parse(SAMPLE)
+    let listed = search(idx, "", "struct", 10u64)
+    assert listed.len() == 1u64 && idx.entries[listed[0u64]].name == "sample.TrimConfig"
+    let found = search(idx, "trait", "trait", 10u64)
+    assert found.len() == 1u64 && idx.entries[found[0u64]].name == "sample.Trait"
+    let trimmed = search(idx, "trim", "fn", 10u64)
+    assert trimmed.len() == 2u64
+    for i in 0..trimmed.len() {
+        assert idx.entries[trimmed[i]].kind == "fn"
+    }
+}
+
+test "empty query lists index order and limit caps it" {
+    let idx = Index.parse(SAMPLE)
+    let all = search(idx, "", "", 0u64)
+    assert all.len() == 5u64
+    let two = search(idx, "", "", 2u64)
+    assert two.len() == 2u64 && two[0u64] == 0u64 && two[1u64] == 1u64
+}
+
+test "signature tokens match when no name does" {
+    let idx = Index.parse(SAMPLE)
+    let hits = search(idx, "u64", "", 5u64)
+    assert hits.len() >= 1u64
+    let has_parse = false
+    for i in 0..hits.len() {
+        if idx.entries[hits[i]].name == "sample.parse_u64" {
+            has_parse = true
+        }
+    }
+    assert has_parse
+}
+
+test "format prints summary by default and full doc with docs flag" {
+    let idx = Index.parse(SAMPLE)
+    let short = format_hits(idx, [0u64], false)
+    assert short.contains("pub fn sample.trim(s: str) -> str")
+    assert short.contains("`s` without whitespace.")
+    assert !short.contains("More detail.")
+    assert short.contains("sample/text.blood")
+    let full = format_hits(idx, [0u64], true)
+    assert full.contains("More detail.")
+}

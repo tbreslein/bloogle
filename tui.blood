@@ -1,0 +1,311 @@
+/// Interactive fuzzy picker for Bloogle.
+namespace bloogle
+
+const RESULT_LIMIT: u64 = 500
+
+priv fn ansi_ink(idx: u8, attrs: u16) -> tui.InkPen {
+    tui.InkPen { foreground: tui.Color.ansi(idx), attributes: attrs }
+}
+
+/// A TUI theme that uses only the 16 standard terminal ANSI colors (and the terminal's own
+/// default foreground/background), so the picker follows the user's terminal palette.
+pub fn ansi_theme(depth: terminal.ColorDepth) -> tui.Theme {
+    let plain = tui.Color.default()
+    tui.Theme {
+        sunken: plain,
+        base: plain,
+        raised: plain,
+        overlay: plain,
+        selected: tui.Color.ansi(4),
+        text: tui.InkPen { foreground: plain, attributes: 0u16 },
+        title: ansi_ink(14u8, ui.tokens.ATTR_BOLD),
+        quiet: ansi_ink(8u8, 0u16),
+        faint: ansi_ink(8u8, 0u16),
+        accent: ansi_ink(6u8, 0u16),
+        link: ansi_ink(6u8, 0u16),
+        ok: ansi_ink(2u8, 0u16),
+        warn: ansi_ink(3u8, 0u16),
+        danger: ansi_ink(1u8, 0u16),
+        border: tui.Color.ansi(8),
+        border_focus: tui.Color.ansi(6),
+        depth,
+        mode: ui.tokens.Theme.Dark,
+    }
+}
+
+@derive(Copy)
+pub enum Msg { Noop }
+
+/// State kept across TUI frames by `tui.run`.
+pub struct TuiState {
+    pub idx: Index,
+    pub query: tui.TextInputState,
+    pub kind: str,
+    pub results: Vec<u64>,
+    pub sel: u64,
+    /// First visible result row; only moves when the cursor would leave the viewport.
+    pub scroll: u64,
+    /// Result rows visible in the last drawn frame.
+    pub rows: u64,
+    pub chosen: Option<u64>,
+}
+
+/// Builds the picker state and runs the first search.
+pub fn TuiState.new(move idx: Index, initial: str, kind: str) -> TuiState {
+    let query = tui.TextInputState.single_line()
+    if initial.len() > 0u64 {
+        query.set_text(initial.clone())
+    }
+    let results = search(idx, query.text(), kind, RESULT_LIMIT)
+    TuiState { idx, query, kind: kind.clone(), results, sel: 0u64, scroll: 0u64, rows: 20u64, chosen: .None }
+}
+
+priv fn refresh(mut s: TuiState) {
+    let next = search(s.idx, s.query.text(), s.kind, RESULT_LIMIT)
+    s.results = next
+    s.sel = 0u64
+    s.scroll = 0u64
+}
+
+priv fn select_next(mut s: TuiState) {
+    if s.results.len() > 0u64 && s.sel + 1u64 < s.results.len() {
+        s.sel += 1u64
+        let rows = if s.rows == 0u64 { 1u64 } else { s.rows }
+        if s.sel >= s.scroll + rows {
+            s.scroll = s.sel - rows + 1u64
+        }
+    }
+}
+
+priv fn select_prev(mut s: TuiState) {
+    if s.sel > 0u64 {
+        s.sel -= 1u64
+        if s.sel < s.scroll {
+            s.scroll = s.sel
+        }
+    }
+}
+
+priv fn accept(mut s: TuiState) -> tui.Action {
+    if s.results.len() == 0u64 {
+        return .None
+    }
+    s.chosen = .Some(s.results[s.sel])
+    .Quit
+}
+
+pub fn on_msg(mut s: TuiState, _msg: Msg) -> tui.Action {
+    .None
+}
+
+/// Routes key events into query editing, selection movement, accept and quit.
+pub fn on_event(mut s: TuiState, ev: terminal.Event, _rx: [u8]) -> tui.Action {
+    if tui.matches_chord(tui.chord('c', terminal.MOD_CTRL), ev) {
+        return .Quit
+    }
+    let code: u32 = 0u32
+    let mods: u8 = 0u8
+    let kind: u8 = 0u8
+    match ev {
+        terminal.Event.Key { code: c, mods: m, kind: k, .. } => {
+            code = c
+            mods = m
+            kind = k
+        },
+        terminal.Event.Paste { .. } => {
+            return .None
+        },
+        _ => return .None,
+    }
+    if kind == terminal.KEY_RELEASE {
+        return .None
+    }
+    if kind != terminal.KEY_PRESS && kind != terminal.KEY_REPEAT {
+        return .None
+    }
+    if mods == 0u8 || mods == terminal.MOD_SHIFT {
+        if code == terminal.KEY_UP {
+            select_prev(mut s)
+            return .Redraw
+        }
+        if code == terminal.KEY_DOWN {
+            select_next(mut s)
+            return .Redraw
+        }
+        if code == terminal.KEY_PAGE_UP {
+            let i = 0u64
+            while i < 10u64 {
+                select_prev(mut s)
+                i += 1u64
+            }
+            return .Redraw
+        }
+        if code == terminal.KEY_PAGE_DOWN {
+            let i = 0u64
+            while i < 10u64 {
+                select_next(mut s)
+                i += 1u64
+            }
+            return .Redraw
+        }
+        if code == terminal.KEY_ENTER {
+            return accept(mut s)
+        }
+        if code == terminal.KEY_ESCAPE {
+            return .Quit
+        }
+    }
+    let action = s.query.handle_key(tui.KeyEvent { code, mods, kind })
+    match action {
+        tui.InputAction.Changed => {
+            refresh(mut s)
+            .Redraw
+        },
+        tui.InputAction.Submit => accept(mut s),
+        tui.InputAction.Cancel => .Quit,
+        tui.InputAction.None => .None,
+    }
+}
+
+priv fn list_row(s: TuiState, at: u64) -> str {
+    let ei = s.results[at]
+    let row = std.text.with_capacity(96)
+    row.push(" ")
+    row.push(s.idx.entries[ei].kind)
+    row.push("  ")
+    row.push(s.idx.entries[ei].name)
+    row
+}
+
+/// Declares one frame of the picker.
+pub fn draw(mut s: TuiState, mut v: tui.View<Msg>) {
+    let height = v.height()
+    let body_rows: u64 = if height > 2u16 { height.to_u64() - 2u64 } else { 1u64 }
+    s.rows = body_rows
+    let count = s.results.len()
+    if count > 0u64 {
+        let max_scroll = if count > body_rows { count - body_rows } else { 0u64 }
+        if s.scroll > max_scroll {
+            s.scroll = max_scroll
+        }
+        if s.sel < s.scroll {
+            s.scroll = s.sel
+        }
+        let last_visible = s.scroll + body_rows
+        if s.sel >= last_visible {
+            s.scroll = s.sel - body_rows + 1u64
+        }
+    } else {
+        s.scroll = 0u64
+    }
+    let start = s.scroll
+    v.col(tui.Box { width: .Fill, height: .Fill }) { mut v =>
+        let header = std.text.with_capacity(64)
+        header.push("bloogle  > ")
+        header.push(s.query.text())
+        header.push("_")
+        v.text(header, .{
+            width: .Fill,
+            cut: .Right,
+            bold: true,
+            foreground: tui.Color.ansi(14),
+        })
+        v.row(tui.Box { width: .Fill, height: .Fill }) { mut v =>
+            v.col(tui.Box { width: .Percent { percent: 48 }, height: .Fill }) { mut v =>
+                if count == 0u64 {
+                    v.text(" no matches", .{ foreground: tui.Color.ansi(1) })
+                } else {
+                    let end0 = start + body_rows
+                    let end = if end0 < count { end0 } else { count }
+                    for i in start..end {
+                        let selected = i == s.sel
+                        if selected {
+                            v.text(list_row(s, i), .{
+                                width: .Fill,
+                                cut: .Right,
+                                bold: true,
+                                foreground: tui.Color.ansi(15),
+                                background: tui.Color.ansi(4),
+                            })
+                        } else {
+                            v.text(list_row(s, i), .{ width: .Fill, cut: .Right })
+                        }
+                    }
+                }
+            }
+            v.col(tui.Box { width: .Fill, height: .Fill, padding: .xy(1, 0) }) { mut v =>
+                if s.results.len() > 0u64 {
+                    let e = s.results[s.sel]
+                    v.text(s.idx.entries[e].sig, .{
+                        width: .Fill,
+                        wrap: true,
+                        bold: true,
+                        foreground: tui.Color.ansi(14),
+                    })
+                    let meta = std.text.with_capacity(64)
+                    meta.push(s.idx.entries[e].kind)
+                    meta.push("  ")
+                    meta.push(s.idx.entries[e].file)
+                    v.text(meta, .{
+                        width: .Fill,
+                        cut: .Right,
+                        foreground: tui.Color.ansi(8),
+                    })
+                    let doc = s.idx.entries[e].doc
+                    if doc.len() > 0u64 {
+                        for line in doc.lines() {
+                            if line.len() == 0u64 {
+                                v.text(" ")
+                            } else {
+                                v.text(line, .{ width: .Fill, wrap: true })
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        let footer = std.text.with_capacity(96)
+        footer.push(" ")
+        footer.push_u64(s.results.len())
+        footer.push("/")
+        footer.push_u64(s.idx.entries.len())
+        footer.push("  up/down move  enter print  esc quit")
+        v.text(footer, .{
+            width: .Fill,
+            cut: .Right,
+            foreground: tui.Color.ansi(8),
+        })
+    }
+}
+
+/// Runs the interactive picker; on accept, prints the chosen entry to stdout.
+pub fn run_tui(move idx: Index, initial: str, kind: str) -> u8 needs { std.sys.Stdio, std.sys.Env, terminal.HostSys, terminal.TermWakeCtlSys, std.os.Libc, std.os.ExitCleanup } {
+    if !std.sys.Stdio.is_tty(1i32) {
+        std.sys.Stdio.eprintln("bloogle: the picker needs a terminal; pass a query for plain CLI results")
+        return 2
+    }
+    let cfg: tui.RunConfig = tui.RunConfig { title: "bloogle" }
+    let caps = terminal.caps_from_env()
+    let rt: tui.Runtime<Msg> = tui.Runtime.new<Msg>(80u16, 24u16, ui.tokens.Theme.Dark, caps, cfg)
+    rt.set_theme(ansi_theme(caps.color))
+    let wake = terminal.WakeChannel.open()
+    defer terminal.WakeChannel.close(move wake)
+    let inbox = std.sync.Channel.new<Msg>(16u64)
+    defer std.sync.Channel.release(inbox)
+    let state = TuiState.new(move idx, initial, kind)
+    let status = tui.run(
+        mut rt, mut state, cfg, wake, inbox,
+        { mut s, mut v => draw(mut s, mut v) },
+        { mut s, move msg => on_msg(mut s, msg) },
+        { mut s, ev, rx => on_event(mut s, ev, rx) },
+    )
+    if state.chosen is .Some(ei) {
+        let text = format_entry(state.idx, ei, false)
+        try {
+            let _ = std.sys.Stdio.write_out(text)?
+        } catch {
+            std.sys.IoError { .. } => return 1,
+        }
+    }
+    if status == 0 { 0 } else { 1 }
+}

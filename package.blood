@@ -1,0 +1,12 @@
+Package {
+    name: "bloogle"
+    version: "0.1.0"
+    entry: "bloogle.main"
+    ffi: Ffi {}
+    deps: [
+        Dep { name: "fuzzy", source: .Blood }
+        Dep { name: "terminal", source: .Blood, caps: [.Env], allow_ffi: true }
+        Dep { name: "tui", source: .Blood, caps: [.Env], allow_ffi: true }
+        Dep { name: "ui.tokens", source: .Blood }
+    ]
+}

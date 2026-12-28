@@ -153,6 +153,7 @@
               pkgs.git
               pkgs.curl
               pkgs.cacert
+              pkgs.python3
             ]
             ++ pkgs.lib.optionals pkgs.stdenv.hostPlatform.isLinux [
               pkgs.clang

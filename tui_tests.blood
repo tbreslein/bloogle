@@ -1,0 +1,111 @@
+/// Tests for the Bloogle TUI state and headless frame rendering.
+namespace bloogle
+
+const TUI_SAMPLE: str = "# bloogle index v1\tkind\tname\tfile\tsig\tdoc\nfn\tsample.trim\tsample/text.blood\tpub fn sample.trim(s: str) -> str\t`s` without whitespace.\\nMore detail.\ntrait\tsample.Trait\tsample/trait.blood\tpub trait Trait\tA trait.\nstruct\tsample.TrimConfig\tsample/cfg.blood\tpub struct TrimConfig\tConfig.\n"
+
+priv fn key_event(code: u32) -> terminal.Event {
+    terminal.Event.Key { code, mods: 0u8, kind: terminal.KEY_PRESS, key: code, us_key: .None }
+}
+
+test "picker state preloads matching results" {
+    let idx = Index.parse(TUI_SAMPLE)
+    let st = TuiState.new(move idx, "trim", "")
+    assert st.results.len() >= 2u64
+    assert st.idx.entries[st.results[0u64]].name == "sample.trim"
+}
+
+test "headless picker renders query, result list and selected detail" {
+    let idx = Index.parse(TUI_SAMPLE)
+    let st = TuiState.new(move idx, "trim", "")
+    let app: tui.TestApp<Msg> = tui.TestApp.new<Msg>(80u16, 24u16)
+    let _ = app.draw() { mut v => draw(mut st, mut v) }
+    assert app.contains("bloogle  > trim_")
+    assert app.contains("sample.trim")
+    assert app.contains("pub fn sample.trim(s: str) -> str")
+    assert app.contains("sample/text.blood")
+    assert app.contains("`s` without whitespace.")
+    assert app.contains("up/down move")
+}
+
+test "picker colors use terminal ANSI codes and no truecolor" {
+    let idx = Index.parse(TUI_SAMPLE)
+    let st = TuiState.new(move idx, "trim", "")
+    let app: tui.TestApp<Msg> = tui.TestApp.new<Msg>(80u16, 24u16)
+    app.rt.set_theme(ansi_theme(terminal.ColorDepth.Truecolor))
+    let _ = app.draw() { mut v => draw(mut st, mut v) }
+    let ansi = app.ansi_str()
+    assert ansi.contains("\u{1b}[")
+    assert !ansi.contains("38;2") && !ansi.contains("48;2")
+}
+
+test "key events edit the query, move selection and accept" {
+    let idx = Index.parse(TUI_SAMPLE)
+    let st = TuiState.new(move idx, "", "")
+    assert st.results.len() == 3u64
+    let _ = on_event(mut st, key_event(terminal.KEY_DOWN), [])
+    assert st.sel == 1u64
+    let _ = on_event(mut st, key_event(terminal.KEY_UP), [])
+    assert st.sel == 0u64
+    let typed = "trim"
+    for i in 0..typed.len() {
+        let _ = on_event(mut st, key_event(typed.byte(i).to_u32()), [])
+    }
+    assert st.query.text() == "trim"
+    assert st.results.len() >= 2u64
+    assert st.idx.entries[st.results[0u64]].name == "sample.trim"
+    assert on_event(mut st, key_event(terminal.KEY_ENTER), []) == tui.Action.Quit
+    match st.chosen {
+        .Some(ei) => assert st.idx.entries[ei].name == "sample.trim",
+        .None => assert false,
+    }
+}
+
+test "escape quits and an unmatched query shows an empty state" {
+    let idx = Index.parse(TUI_SAMPLE)
+    let st = TuiState.new(move idx, "zzzz", "")
+    assert st.results.len() == 0u64
+    let app: tui.TestApp<Msg> = tui.TestApp.new<Msg>(60u16, 12u16)
+    let _ = app.draw() { mut v => draw(mut st, mut v) }
+    assert app.contains("no matches")
+    assert on_event(mut st, key_event(terminal.KEY_ESCAPE), []) == tui.Action.Quit
+    assert on_event(mut st, key_event(terminal.KEY_ENTER), []) == tui.Action.None
+}
+
+const SCROLL_SAMPLE: str = "# bloogle index v1\tkind\tname\tfile\tsig\tdoc\nfn\ta.f0\ta.blood\tpub fn a.f0()\td\nfn\ta.f1\ta.blood\tpub fn a.f1()\td\nfn\ta.f2\ta.blood\tpub fn a.f2()\td\nfn\ta.f3\ta.blood\tpub fn a.f3()\td\nfn\ta.f4\ta.blood\tpub fn a.f4()\td\nfn\ta.f5\ta.blood\tpub fn a.f5()\td\n"
+
+test "scrolling moves the cursor back through a scrolled viewport instead of pinning it" {
+    let idx = Index.parse(SCROLL_SAMPLE)
+    let st = TuiState.new(move idx, "", "")
+    st.rows = 3u64
+    for _ in 0..4u64 {
+        let _ = on_event(mut st, key_event(terminal.KEY_DOWN), [])
+    }
+    assert st.sel == 4u64 && st.scroll == 2u64
+    // Moving up inside the viewport keeps the viewport still; the cursor leaves the bottom row.
+    let _ = on_event(mut st, key_event(terminal.KEY_UP), [])
+    assert st.sel == 3u64 && st.scroll == 2u64
+    let _ = on_event(mut st, key_event(terminal.KEY_UP), [])
+    assert st.sel == 2u64 && st.scroll == 2u64
+    // Only once the cursor is at the top edge does the viewport scroll.
+    let _ = on_event(mut st, key_event(terminal.KEY_UP), [])
+    assert st.sel == 1u64 && st.scroll == 1u64
+}
+
+test "scrolled viewport renders the cursor moving up while rows stay put" {
+    let idx = Index.parse(SCROLL_SAMPLE)
+    let st = TuiState.new(move idx, "", "")
+    let app: tui.TestApp<Msg> = tui.TestApp.new<Msg>(40u16, 5u16)
+    let _ = app.draw() { mut v => draw(mut st, mut v) }
+    for _ in 0..4u64 {
+        let _ = on_event(mut st, key_event(terminal.KEY_DOWN), [])
+    }
+    let _ = app.draw() { mut v => draw(mut st, mut v) }
+    // Cursor is on the bottom row; rows 2..4 are visible.
+    assert st.sel == 4u64 && st.scroll == 2u64
+    let _ = on_event(mut st, key_event(terminal.KEY_UP), [])
+    let _ = on_event(mut st, key_event(terminal.KEY_UP), [])
+    assert st.sel == 2u64 && st.scroll == 2u64
+    let _ = app.draw() { mut v => draw(mut st, mut v) }
+    // The viewport did not jump back to an older page, so f4 is still on screen.
+    assert app.contains("a.f4") && !app.contains("a.f0")
+}

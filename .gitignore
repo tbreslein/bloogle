@@ -3,7 +3,10 @@
 /.direnv
 **/.blood/
 spikes/lisp-gates/build/
-/.opencode
+/.opencode/*
+!/.opencode/skills/
+/.opencode/skills/*
+!/.opencode/skills/blood-version-update/
 /bldiff
 
 /bloogle

@@ -31,7 +31,7 @@ test "picker colors use terminal ANSI codes and no truecolor" {
     let idx = Index.parse(TUI_SAMPLE)
     let st = TuiState.new(move idx, "trim", "")
     let app: tui.TestApp<Msg> = tui.TestApp.new<Msg>(80u16, 24u16)
-    app.rt.set_theme(ansi_theme(terminal.ColorDepth.Truecolor))
+    app.rt.set_theme(ansi_theme(std.sys.ColorDepth.Truecolor))
     let _ = app.draw() { mut v => draw(mut st, mut v) }
     let ansi = app.ansi_str()
     assert ansi.contains("\u{1b}[")

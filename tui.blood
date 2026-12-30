@@ -4,19 +4,19 @@ namespace bloogle
 const RESULT_LIMIT: u64 = 500
 
 priv fn ansi_ink(idx: u8, attrs: u16) -> tui.InkPen {
-    tui.InkPen { foreground: tui.Color.ansi(idx), attributes: attrs }
+    tui.InkPen { foreground: ui.tokens.PackedColor.ansi(idx), attributes: attrs }
 }
 
 /// A TUI theme that uses only the 16 standard terminal ANSI colors (and the terminal's own
 /// default foreground/background), so the picker follows the user's terminal palette.
-pub fn ansi_theme(depth: terminal.ColorDepth) -> tui.Theme {
-    let plain = tui.Color.default()
+pub fn ansi_theme(depth: std.sys.ColorDepth) -> tui.Theme {
+    let plain = ui.tokens.PackedColor.default()
     tui.Theme {
         sunken: plain,
         base: plain,
         raised: plain,
         overlay: plain,
-        selected: tui.Color.ansi(4),
+        selected: ui.tokens.PackedColor.ansi(4),
         text: tui.InkPen { foreground: plain, attributes: 0u16 },
         title: ansi_ink(14u8, ui.tokens.ATTR_BOLD),
         quiet: ansi_ink(8u8, 0u16),
@@ -26,8 +26,8 @@ pub fn ansi_theme(depth: terminal.ColorDepth) -> tui.Theme {
         ok: ansi_ink(2u8, 0u16),
         warn: ansi_ink(3u8, 0u16),
         danger: ansi_ink(1u8, 0u16),
-        border: tui.Color.ansi(8),
-        border_focus: tui.Color.ansi(6),
+        border: ui.tokens.PackedColor.ansi(8),
+        border_focus: ui.tokens.PackedColor.ansi(6),
         depth,
         mode: ui.tokens.Theme.Dark,
     }
@@ -208,12 +208,12 @@ pub fn draw(mut s: TuiState, mut v: tui.View<Msg>) {
             width: .Fill,
             cut: .Right,
             bold: true,
-            foreground: tui.Color.ansi(14),
+            foreground: ui.tokens.PackedColor.ansi(14),
         })
         v.row(tui.Box { width: .Fill, height: .Fill }) { mut v =>
             v.col(tui.Box { width: .Percent { percent: 48 }, height: .Fill }) { mut v =>
                 if count == 0u64 {
-                    v.text(" no matches", .{ foreground: tui.Color.ansi(1) })
+                    v.text(" no matches", .{ foreground: ui.tokens.PackedColor.ansi(1) })
                 } else {
                     let end0 = start + body_rows
                     let end = if end0 < count { end0 } else { count }
@@ -224,8 +224,8 @@ pub fn draw(mut s: TuiState, mut v: tui.View<Msg>) {
                                 width: .Fill,
                                 cut: .Right,
                                 bold: true,
-                                foreground: tui.Color.ansi(15),
-                                background: tui.Color.ansi(4),
+                                foreground: ui.tokens.PackedColor.ansi(15),
+                                background: ui.tokens.PackedColor.ansi(4),
                             })
                         } else {
                             v.text(list_row(s, i), .{ width: .Fill, cut: .Right })
@@ -240,7 +240,7 @@ pub fn draw(mut s: TuiState, mut v: tui.View<Msg>) {
                         width: .Fill,
                         wrap: true,
                         bold: true,
-                        foreground: tui.Color.ansi(14),
+                        foreground: ui.tokens.PackedColor.ansi(14),
                     })
                     let meta = std.text.with_capacity(64)
                     meta.push(s.idx.entries[e].kind)
@@ -249,7 +249,7 @@ pub fn draw(mut s: TuiState, mut v: tui.View<Msg>) {
                     v.text(meta, .{
                         width: .Fill,
                         cut: .Right,
-                        foreground: tui.Color.ansi(8),
+                        foreground: ui.tokens.PackedColor.ansi(8),
                     })
                     let doc = s.idx.entries[e].doc
                     if doc.len() > 0u64 {
@@ -273,7 +273,7 @@ pub fn draw(mut s: TuiState, mut v: tui.View<Msg>) {
         v.text(footer, .{
             width: .Fill,
             cut: .Right,
-            foreground: tui.Color.ansi(8),
+            foreground: ui.tokens.PackedColor.ansi(8),
         })
     }
 }

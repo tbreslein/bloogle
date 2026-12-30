@@ -3,7 +3,7 @@
 Hoogle-style fuzzy search for Blood's standard library (`std/`) and first-party
 packages (`pkg/`), with a CLI and an interactive TUI.
 
-The checked-in index (`data/index.tsv`) is generated from Blood v0.0.25 and
+The checked-in index (`data/index.tsv`) is generated from Blood v0.0.28 and
 covers public functions, methods, structs, enums, traits, services, layers,
 constants, refined types and impls.
 
@@ -75,7 +75,7 @@ Requires a Blood source checkout and `blood` on `PATH`:
 python3 scripts/gen_index.py \
   --root /path/to/blood \
   --out ~/.cache/bloogle/index.tsv \
-  --label "blood v0.0.25 (std + pkg)"
+  --label "blood v0.0.28 (std + pkg)"
 ```
 
 The script runs `blood map --sig --docs --json std pkg` in the checkout and
